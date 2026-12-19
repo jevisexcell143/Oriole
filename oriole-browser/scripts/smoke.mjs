@@ -35,8 +35,9 @@ const code = await new Promise((r) => child.on("exit", r));
 server.close();
 
 // A failure message can carry text that came from outside (a request address, the page title, the user-agent, what the app printed
-// to its error output). Line breaks are taken out of all of it, so that text can never fake an extra line in the log.
-const oneLine = (text) => String(text).replace(/[\r\n]+/g, " | ");
+// to its error output). Line breaks are taken out of all of it, so that text can never fake an extra line in the log: first each
+// break becomes a readable " | ", then any line-break character still left is removed (the form CodeQL's log-injection check looks for).
+const oneLine = (text) => String(text).split(/\r?\n|\r/).join(" | ").replace(/\n|\r/g, "");
 const fail = (msg) => { console.error("SMOKE FAILED: " + oneLine(msg) + (err ? " --- stderr: " + oneLine(err.slice(-1500)) : "")); process.exit(1); };
 if (code !== 0) fail(`the app exited with code ${code}`);
 const line = out.split(/\r?\n/).find((l) => l.startsWith("SMOKE_RESULT:"));
