@@ -250,6 +250,20 @@ export function isPrivateIp(ip: string): boolean {
   return !net.isIPv6(ip) || !globalV6.check(ip, "ipv6") || nonPublicV6.check(ip, "ipv6");
 }
 
+/**
+ * Is this a plausible email address: no spaces, exactly one "@" with something before it, and a "." in the part after it with at
+ * least one character on each side. It accepts and refuses the same addresses as the old pattern /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+ * but is written step by step instead: that pattern could be made to run for a very long time by a crafted value such as "!@!."
+ * followed by thousands of "!." (a regular-expression denial of service). Nothing over 254 characters is ever an address (RFC 5321).
+ */
+export function looksLikeEmail(value: string): boolean {
+  if (value.length > 254 || /\s/.test(value)) return false;
+  const at = value.indexOf("@");
+  if (at < 1 || at !== value.lastIndexOf("@")) return false;
+  const dot = value.indexOf(".", at + 2); // a "." in the domain with at least one character before it …
+  return dot !== -1 && dot < value.length - 1; // … and at least one character after it
+}
+
 /** Synchronous shape check: https only + not a literal private IP / internal name. */
 export function webhookUrlShapeOk(raw: string): boolean {
   let u: URL;

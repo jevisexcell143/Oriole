@@ -41,7 +41,7 @@ import { notifyAllTenantAdmins, notifyAllSuperAdmins, listNotificationsFor, mark
 import { generateSecret, verifyTotp, verifyTotpStep, otpauthUrl, generateBackupCodes } from "./totp.ts";
 import { tryEvalExpr } from "../shared/expr.ts";
 import { env, assertProductionEnv, BCRYPT_COST } from "./env.ts";
-import { securityHeaders, permissionsPolicy, sameOriginGuard, authLimiter, apiLimiter, twoFaLimiter, superAdminTwoFaLimiter, superAdminAuthLimiter, loginFailureLimiter, superAdminFailureLimiter, tenantRequestLimiter, assertSafeWebhookUrl, postWebhook, isMaintenanceExempt } from "./security.ts";
+import { securityHeaders, permissionsPolicy, sameOriginGuard, authLimiter, apiLimiter, twoFaLimiter, superAdminTwoFaLimiter, superAdminAuthLimiter, loginFailureLimiter, superAdminFailureLimiter, tenantRequestLimiter, assertSafeWebhookUrl, postWebhook, isMaintenanceExempt, looksLikeEmail } from "./security.ts";
 import { examForStudent } from "./examPublic.ts";
 import { logger, httpLogger } from "./logger.ts";
 import { encryptString, decryptString, encryptionEnabled } from "./crypto.ts";
@@ -3137,10 +3137,13 @@ app.post("/api/deliver", async (req, res) => {
   // The student finished while offline: finish the attempt now, exactly as the normal Submit does (an attempt that has already
   // closed is left as it is).
   let finishError: string | undefined;
+  // The locked-browser check is made on every delivery, never only when the request says "finish": nothing the request sends may decide
+  // whether the check happens. (It reads headers only, so running it is free of side effects.)
+  const lockedBrowser = verifyLockedBrowser(req, db.data!.exams.find((e) => e.id === attempt.examId));
+
   if (req.body?.finish === true && attempt.status === "in_progress") {
-    const seb = verifyLockedBrowser(req, db.data!.exams.find((e) => e.id === attempt.examId));
-    if (seb.ok) await finalizeAttempt(attempt);
-    else finishError = seb.reason;
+    if (lockedBrowser.ok) await finalizeAttempt(attempt);
+    else finishError = lockedBrowser.reason;
   }
   res.json({ results, attemptStatus: attempt.status, finished: attempt.status === "submitted", finishError });
 });
@@ -7282,7 +7285,6 @@ app.post("/api/admin/sso-roster/upload", requirePermission("system.settings"), a
 
   const roster: SsoRosterEntry[] = [];
   const errors: string[] = [];
-  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const seenEmails = new Set<string>();
 
   // Parse header row to find column indices
@@ -7306,7 +7308,7 @@ app.post("/api/admin/sso-roster/upload", requirePermission("system.settings"), a
     const email = (cols[colIndex.email] ?? "").toLowerCase().trim();
     if (!email) continue;
 
-    if (!emailRe.test(email)) {
+    if (!looksLikeEmail(email)) {
       errors.push(`Line ${i + 1}: Invalid email "${email}"`);
       continue;
     }
@@ -7342,8 +7344,7 @@ app.post("/api/admin/sso-roster/add", requirePermission("system.settings"), asyn
   const body = req.body as Partial<SsoRosterEntry>;
   if (!body.email || typeof body.email !== "string") return res.status(400).json({ error: "Email is required." });
   const email = body.email.toLowerCase().trim();
-  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRe.test(email)) return res.status(400).json({ error: "Invalid email format." });
+  if (!looksLikeEmail(email)) return res.status(400).json({ error: "Invalid email format." });
 
   const s = getOrgSettings(currentTenantId(req)!);
   const roster = s.ssoRoster ?? [];
