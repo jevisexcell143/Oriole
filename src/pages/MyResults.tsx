@@ -10,7 +10,7 @@ import { clsx } from "clsx";
 
 interface Result {
   attemptId: string; examTitle: string; examCode: string; score: number | null; passed: boolean | null;
-  gradingStatus: string; submittedAt: string | null; integrity: number; passingScore: number; certNumber: string | null;
+  gradingStatus: string; submittedAt: string | null; integrity: number; passingScore: number | null; certNumber: string | null;
   held?: boolean; releaseAt?: string | null; letter?: string | null;
 }
 const fmt = (s: string | null) => (s ? new Date(s).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—");
@@ -19,8 +19,10 @@ const tone = (n: number) => (n >= 80 ? "text-emerald-400" : n >= 60 ? "text-ambe
 export function MyResults() {
   const t = useT();
   const [results, setResults] = useState<Result[] | null>(null);
+  // False when the school doesn't let students see whether they passed (the server then sends no verdict or pass mark).
+  const [showPassFail, setShowPassFail] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { getSwr<{ results: Result[] }>("/my/results", (d) => setResults(d.results)).catch((e) => setError(e.message)); }, []);
+  useEffect(() => { getSwr<{ results: Result[]; showPassFail?: boolean }>("/my/results", (d) => { setResults(d.results); setShowPassFail(d.showPassFail !== false); }).catch((e) => setError(e.message)); }, []);
 
   return (
     <Shell>
@@ -48,13 +50,13 @@ export function MyResults() {
                 <Link key={r.attemptId} to={`/attempts/${r.attemptId}/result`} className="card flex items-center justify-between gap-4 p-4 transition hover:shadow-md">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold">{r.examTitle}</p>
-                    <p className="text-xs text-[var(--muted)]">{r.examCode} · {fmt(r.submittedAt)} · {t("res.passMark")} {r.passingScore}%</p>
+                    <p className="text-xs text-[var(--muted)]">{r.examCode} · {fmt(r.submittedAt)}{showPassFail && <> · {t("res.passMark")} {r.passingScore}%</>}</p>
                     <div className="mt-1.5 flex items-center gap-2 text-xs">
                       {r.held ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-400"><Hourglass className="h-3 w-3" /> {t("res.pendingRelease")}{r.releaseAt ? ` · ${fmt(r.releaseAt)}` : ""}</span>
                       ) : awaiting ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-400"><Hourglass className="h-3 w-3" /> {t("res.awaitingGrading")}</span>
-                      ) : r.passed ? (
+                      ) : !showPassFail ? null : r.passed ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-400"><CheckCircle2 className="h-3 w-3" /> {t("res.passed")}</span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-400"><XCircle className="h-3 w-3" /> {t("res.notPassed")}</span>
@@ -64,7 +66,7 @@ export function MyResults() {
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="text-right">
-                      <p className={clsx("font-display text-2xl font-semibold tabular-nums", hide ? "text-[var(--muted)]" : tone(r.score ?? 0))}>{hide ? "—" : `${r.score}%`}</p>
+                      <p className={clsx("font-display text-2xl font-semibold tabular-nums", hide ? "text-[var(--muted)]" : showPassFail ? tone(r.score ?? 0) : "text-[var(--fg)]")}>{hide ? "—" : `${r.score}%`}</p>
                       <p className="text-[10px] uppercase tracking-wide text-[var(--muted)]">{t("res.score")}</p>
                     </div>
                     <ChevronRight className="h-4 w-4 text-[var(--muted)]" />

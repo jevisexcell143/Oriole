@@ -256,7 +256,7 @@ function ExamDetail({ it, now, user, perm, tab, setTab }: {
 
         <div className="rounded-xl border border-[var(--border)] p-4">
           <Info icon={Hourglass} label="Duration" value={durationFmt(ex.durationMinutes)} />
-          <Info icon={ListChecks} label="Pass mark" value={`${ex.passingScore}% to pass`} />
+          {ex.passingScore != null && <Info icon={ListChecks} label="Pass mark" value={`${ex.passingScore}% to pass`} />}
           <Info icon={Eye} label="Proctoring" value={proctored ? (ld?.faceMonitoring ? "AI + Face monitoring" : "AI proctored") : "Not proctored"} last />
         </div>
       </div>
@@ -280,7 +280,7 @@ function ExamDetail({ it, now, user, perm, tab, setTab }: {
         {tab === "instructions" && (
           <ul className="list-disc space-y-1.5 pl-5">
             <li>You have <span className="font-semibold text-[var(--fg)]">{durationFmt(ex.durationMinutes)}</span> to complete this exam once you start.</li>
-            <li>A score of <span className="font-semibold text-[var(--fg)]">{ex.passingScore}%</span> or higher is required to pass.</li>
+            {ex.passingScore != null && <li>A score of <span className="font-semibold text-[var(--fg)]">{ex.passingScore}%</span> or higher is required to pass.</li>}
             <li>The timer starts the moment you begin and cannot be paused.</li>
             <li>Answers are saved automatically; you can revisit questions until you submit.</li>
             {proctored && <li>Stay in fullscreen with your face clearly visible throughout the exam.</li>}

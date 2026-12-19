@@ -14,7 +14,7 @@ import { mapLimit } from "./pool.ts";
 import { groupBy, newestFirst } from "./group.ts";
 import { createTtlCache } from "./ttlCache.ts";
 import { db, initDb, claimInstanceLock, releaseInstanceLock, hasInstanceConflict, snapshotStore, proctorStore, answerStore, auditStore, superAdminAuditStore, emailStore, geofenceStore, reliabilityStore, reliabilityRollupStore, mediaAssetStore, exportTenantData, deleteTenantData, type Schema } from "./db.ts";
-import { currentTenantId, tenantExams, getOrgSettings, effectiveBrandColor } from "./tenant.ts";
+import { currentTenantId, tenantExams, getOrgSettings, effectiveBrandColor, studentsSeePassFail } from "./tenant.ts";
 import { sendMail, mailerStatus, verifySmtp, buildHtml, ctaButton, esc } from "./mailer.ts";
 import { microsoftConfig, beginMicrosoftSignIn, readSignInTxn, clearSignInTxn, exchangeMicrosoftCode, verifyMicrosoftIdToken, emailInDomains, pickSsoSchool } from "./sso.ts";
 import { renderEmailTemplate, EMAIL_TEMPLATE_DEFS } from "./emailTemplates.ts";
@@ -42,7 +42,7 @@ import { generateSecret, verifyTotp, verifyTotpStep, otpauthUrl, generateBackupC
 import { tryEvalExpr } from "../shared/expr.ts";
 import { env, assertProductionEnv, BCRYPT_COST } from "./env.ts";
 import { securityHeaders, permissionsPolicy, sameOriginGuard, authLimiter, apiLimiter, twoFaLimiter, superAdminTwoFaLimiter, superAdminAuthLimiter, loginFailureLimiter, superAdminFailureLimiter, tenantRequestLimiter, assertSafeWebhookUrl, postWebhook, isMaintenanceExempt, looksLikeEmail } from "./security.ts";
-import { examForStudent } from "./examPublic.ts";
+import { examForStudent, attemptForStudent } from "./examPublic.ts";
 import { logger, httpLogger } from "./logger.ts";
 import { encryptString, decryptString, encryptionEnabled } from "./crypto.ts";
 import { scheduleRetention, stopRetention } from "./retention.ts";
@@ -2005,7 +2005,7 @@ app.get("/api/exams", requireAuth, async (req, res) => {
       myRegs.set(exam.id, registration);
       created.push(registration);
     }
-    items.push({ registration, exam: examForStudent(exam), attempt: latestAttempt.get(registration.id) ?? null, questionCount: questionCounts.get(exam.id) ?? 0 });
+    items.push({ registration, exam: studentExam(exam), attempt: latestAttempt.get(registration.id) ?? null, questionCount: questionCounts.get(exam.id) ?? 0 });
   }
 
   // Persist ONLY the registrations just created. This used to call db.write(), which
@@ -2028,7 +2028,7 @@ app.get("/api/exams/:registrationId", requireAuth, (req, res) => {
   const totalPoints = db.data!.questions
     .filter((q) => q.examId === exam.id)
     .reduce((s, q) => s + q.points, 0);
-  res.json({ registration, exam: examForStudent(exam), questionCount, totalPoints });
+  res.json({ registration, exam: studentExam(exam), questionCount, totalPoints });
 });
 
 // ---------------------------------------------------------------- CHECK-IN
@@ -2399,20 +2399,23 @@ async function notifyResultReleased(attempt: Attempt) {
   const title = exam?.title ?? "your examination";
   const resultUrl = `${env.appUrl}/attempts/${attempt.id}/result`;
   const tpl = renderEmailTemplate("results.released", { name: u.name, examTitle: title });
-  const scoreLabel = `${attempt.score}% — ${attempt.passed ? "Passed ✓" : "Not passed"}`;
+  // A school can hide pass/fail from its students: then the email carries the score only.
+  const showPassFail = studentsSeePassFail(u.tenantId);
+  const scoreLabel = showPassFail ? `${attempt.score}% — ${attempt.passed ? "Passed ✓" : "Not passed"}` : `${attempt.score}%`;
+  const verdictColor = showPassFail ? (attempt.passed ? "#059669" : "#dc2626") : "#111827";
   const text =
     `Hi ${u.name},\n\n${tpl.introText}\n` +
     `Score: ${scoreLabel}\n\n` +
-    `View the full breakdown at ${resultUrl}${attempt.passed ? "\nYour certificate is also available to download." : ""}\n\n— Oriole`;
+    `View the full breakdown at ${resultUrl}${showPassFail && attempt.passed ? "\nYour certificate is also available to download." : ""}\n\n— Oriole`;
   const html = buildHtml(
     `<p style="margin:0 0 12px;font-size:15px;color:#111827"><strong>Hi ${esc(u.name)},</strong></p>
      <p style="margin:0 0 16px">${tpl.introHtml}</p>
      <table role="presentation" cellpadding="0" cellspacing="0" style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;padding:14px 18px;margin:0 0 20px;width:100%">
        <tr><td style="font-size:13px;color:#6b7280;padding-bottom:4px">Score</td></tr>
-       <tr><td style="font-size:22px;font-weight:700;color:${attempt.passed ? "#059669" : "#dc2626"}">${attempt.score}%</td></tr>
-       <tr><td style="font-size:13px;font-weight:600;color:${attempt.passed ? "#059669" : "#dc2626"};padding-top:4px">${attempt.passed ? "Passed" : "Not passed"}</td></tr>
+       <tr><td style="font-size:22px;font-weight:700;color:${verdictColor}">${attempt.score}%</td></tr>
+       ${showPassFail ? `<tr><td style="font-size:13px;font-weight:600;color:${verdictColor};padding-top:4px">${attempt.passed ? "Passed" : "Not passed"}</td></tr>` : ""}
      </table>
-     ${attempt.passed ? `<p style="margin:0 0 16px;font-size:13px;color:#374151">Your certificate is available to download from the portal.</p>` : ""}
+     ${showPassFail && attempt.passed ? `<p style="margin:0 0 16px;font-size:13px;color:#374151">Your certificate is available to download from the portal.</p>` : ""}
      ${ctaButton("View full result", resultUrl)}`,
     u.email,
   );
@@ -2785,7 +2788,7 @@ app.post("/api/attempts", requireAuth, async (req, res) => {
   const existingAnswers = (await answerStore.forAttempt(attempt!.id))
     .map((a) => ({ questionId: a.questionId, value: a.value }));
 
-  res.json({ attempt, exam: examForStudent(exam), questions, answers: existingAnswers, deadlineAt: new Date(attemptDeadlineMs(attempt!)).toISOString(), serverNow: now(), codeRunner: codeRunnerEnabled(), deliveryToken: deliveryToken(attempt!.id, user.id) });
+  res.json({ attempt, exam: studentExam(exam), questions, answers: existingAnswers, deadlineAt: new Date(attemptDeadlineMs(attempt!)).toISOString(), serverNow: now(), codeRunner: codeRunnerEnabled(), deliveryToken: deliveryToken(attempt!.id, user.id) });
 });
 
 // Code execution is OFF by default — the Run/Test buttons stay hidden until an
@@ -2824,7 +2827,7 @@ app.get("/api/attempts/:id", requireAuth, async (req, res, next) => {
   const events = exam.proctored ? await proctorStore.forAttempt(attempt.id).catch((error) => { next(error); return null; }) : [];
   if (!events) return;
   const visibleEvents = cleanEvents(events, attempt.submittedAt);
-  res.json({ attempt, exam: examForStudent(exam), questions, answers, flagCount: flaggedCount(visibleEvents), integrity: scoreOf(visibleEvents), deadlineAt: new Date(attemptDeadlineMs(attempt)).toISOString(), serverNow: now(), codeRunner: codeRunnerEnabled(), deliveryToken: deliveryToken(attempt.id, user.id) });
+  res.json({ attempt, exam: studentExam(exam), questions, answers, flagCount: flaggedCount(visibleEvents), integrity: scoreOf(visibleEvents), deadlineAt: new Date(attemptDeadlineMs(attempt)).toISOString(), serverNow: now(), codeRunner: codeRunnerEnabled(), deliveryToken: deliveryToken(attempt.id, user.id) });
 });
 
 // Lightweight control channel the candidate's exam polls for live proctor actions.
@@ -3134,13 +3137,13 @@ app.post("/api/deliver", async (req, res) => {
     await auditStore.add({ id: nanoid(10), at: now(), tenantId: user.tenantId, actorId: user.id, actorName: user.name, action: "attempt.late_sync_accepted", target: `${attempt.id} · ${recovered} answer${recovered === 1 ? "" : "s"} delivered after the exam closed` });
   }
 
-  // The student finished while offline: finish the attempt now, exactly as the normal Submit does (an attempt that has already
-  // closed is left as it is).
-  let finishError: string | undefined;
   // The locked-browser check is made on every delivery, never only when the request says "finish": nothing the request sends may decide
   // whether the check happens. (It reads headers only, so running it is free of side effects.)
   const lockedBrowser = verifyLockedBrowser(req, db.data!.exams.find((e) => e.id === attempt.examId));
 
+  // The student finished while offline: finish the attempt now, exactly as the normal Submit does (an attempt that has already
+  // closed is left as it is).
+  let finishError: string | undefined;
   if (req.body?.finish === true && attempt.status === "in_progress") {
     if (lockedBrowser.ok) await finalizeAttempt(attempt);
     else finishError = lockedBrowser.reason;
@@ -3719,18 +3722,27 @@ app.post("/api/attempts/:id/submit", requireAuth, async (req, res, next) => {
   const user = currentUser(req)!;
   const attempt = db.data!.attempts.find((a) => a.id === req.params.id && a.candidateId === user.id);
   if (!attempt) return res.status(404).json({ error: "Attempt not found." });
+  const showPassFail = studentsSeePassFail(user.tenantId);
   if (attempt.status === "submitted") {
-    return res.json({ attempt });
+    return res.json({ attempt: attemptForStudent(attempt, showPassFail) });
   }
   const examForSubmit = db.data!.exams.find((e) => e.id === attempt.examId);
   const sebSub = verifyLockedBrowser(req, examForSubmit);
   if (!sebSub.ok) return res.status(403).json({ error: sebSub.reason, sebRequired: true });
   try {
-    res.json(await finalizeAttempt(attempt) ?? { attempt });
+    const done = await finalizeAttempt(attempt);
+    if (!done) return res.json({ attempt: attemptForStudent(attempt, showPassFail) });
+    // The certificate in this response would tell the student they passed.
+    res.json({ ...done, attempt: attemptForStudent(done.attempt, showPassFail), certificate: showPassFail ? done.certificate : null });
   } catch (error) {
     next(error);
   }
 });
+
+/** The exam as the student sees it: no secrets, and no pass mark when the school hides pass/fail from students. */
+function studentExam<T extends Exam>(exam: T): T {
+  return examForStudent(exam, { hidePassMark: !studentsSeePassFail(exam.tenantId) });
+}
 
 // ---------------------------------------------------------------- RESULTS
 app.get("/api/attempts/:id/result", requireAuth, async (req, res) => {
@@ -3767,13 +3779,15 @@ app.get("/api/attempts/:id/result", requireAuth, async (req, res) => {
       points: q.points,
     };
   });
-  const certificate = db.data!.certificates.find((c) => c.attemptId === attempt.id) ?? null;
+  // A school can hide pass/fail from its students: then no verdict, pass mark or certificate is sent (a certificate means "passed").
+  const showPassFail = studentsSeePassFail(user.tenantId);
+  const certificate = showPassFail ? (db.data!.certificates.find((c) => c.attemptId === attempt.id) ?? null) : null;
   const events = cleanEvents(await proctorStore.forAttempt(attempt.id), attempt.submittedAt);
   // When held, blank the score so the client can't read it from the attempt object.
-  const safeAttempt = held ? { ...attempt, score: null, rawScore: null, passed: null } : attempt;
+  const safeAttempt = held ? { ...attempt, score: null, rawScore: null, passed: null } : attemptForStudent(attempt, showPassFail);
   const myRegrade = db.data!.regradeRequests.find((r) => r.attemptId === attempt.id) ?? null;
   res.json({
-    attempt: safeAttempt, exam, review, certificate, proctorEvents: events,
+    attempt: safeAttempt, exam: studentExam(exam), review, certificate, proctorEvents: events, showPassFail,
     tenantName: db.data!.tenants.find((x) => x.id === user.tenantId)?.name ?? null,
     gradingStatus: attempt.gradingStatus ?? "auto_graded",
     held, releaseAt: held ? releaseAt : null,
@@ -3809,9 +3823,13 @@ app.post("/api/attempts/:id/regrade", requireAuth, async (req, res) => {
 // ---------------------------------------------------------------- CERTIFICATES
 app.get("/api/certificates", requireAuth, (req, res) => {
   const user = currentUser(req)!;
-  const certs = db.data!.certificates
+  // A certificate means "passed", so a school that hides pass/fail from students doesn't list them either.
+  const certs = !studentsSeePassFail(user.tenantId) ? [] : db.data!.certificates
     .filter((c) => c.candidateId === user.id)
-    .map((c) => ({ ...c, exam: db.data!.exams.find((e) => e.id === c.examId) }));
+    .map((c) => {
+      const exam = db.data!.exams.find((e) => e.id === c.examId);
+      return { ...c, exam: exam ? studentExam(exam) : exam };
+    });
   res.json({ certificates: certs });
 });
 
@@ -6481,24 +6499,26 @@ app.get("/api/my/results", requireAuth, async (req, res) => {
   const user = currentUser(req)!;
   const mine = db.data!.attempts.filter((a) => a.candidateId === user.id && a.status === "submitted" && !examById(a.examId)?.practice);
   const evMap = await proctorStore.forAttempts(mine.map((a) => a.id));
+  // A school can hide pass/fail from its students: then no verdict, pass mark or certificate number is sent.
+  const showPassFail = studentsSeePassFail(user.tenantId);
   const results = mine
     .map((a) => {
       const exam = examById(a.examId);
-      const cert = db.data!.certificates.find((c) => c.attemptId === a.id);
+      const cert = showPassFail ? db.data!.certificates.find((c) => c.attemptId === a.id) : undefined;
       const releaseAt = resultsHeldUntil(exam);
       const held = !!releaseAt && new Date(releaseAt).getTime() > Date.now();
       return {
         attemptId: a.id, examTitle: exam?.title ?? "Examination", examCode: exam?.code ?? "",
-        score: held ? null : (a.score ?? 0), passed: held ? null : (a.passed ?? false),
+        score: held ? null : (a.score ?? 0), passed: held || !showPassFail ? null : (a.passed ?? false),
         gradingStatus: a.gradingStatus ?? "auto_graded",
         held, releaseAt: held ? releaseAt : null,
         letter: held ? null : letterFor(a.score ?? 0, exam?.gradeBands),
-        submittedAt: a.submittedAt, integrity: scoreOf(cleanEvents(evMap.get(a.id) ?? [], a.submittedAt)), passingScore: exam?.passingScore ?? 0,
+        submittedAt: a.submittedAt, integrity: scoreOf(cleanEvents(evMap.get(a.id) ?? [], a.submittedAt)), passingScore: showPassFail ? (exam?.passingScore ?? 0) : null,
         certNumber: cert?.certNumber ?? null,
       };
     })
     .sort((a, b) => (b.submittedAt ?? "").localeCompare(a.submittedAt ?? ""));
-  res.json({ results });
+  res.json({ results, showPassFail });
 });
 
 app.get("/api/my/attendance", requireAuth, (req, res) => {
@@ -6545,7 +6565,8 @@ app.get("/api/my/summary", requireAuth, async (req, res) => {
     pending: regs.filter((r) => r.status !== "submitted" && r.approval === "confirmed").length,
     awaitingApproval: regs.filter((r) => r.approval === "pending").length,
     avgScore: scores.length ? Math.round(scores.reduce((p, c) => p + c, 0) / scores.length) : null,
-    passed: myAttempts.filter((a) => a.passed).length,
+    // null (not 0) when the school hides pass/fail from students, so the page can drop the "Exams Passed" tile.
+    passed: studentsSeePassFail(user.tenantId) ? myAttempts.filter((a) => a.passed).length : null,
     // Read-only: the streak is earned by sitting exams/practice, not by visiting.
     streak: displayStreak(user.lastActiveDay, user.streak, Date.now()),
   });
@@ -6694,7 +6715,7 @@ app.get("/api/notifications", requireAuth, (req, res) => {
       if (a.gradingStatus === "pending_review") {
         items.push({ id: `res-${a.id}`, type: "result", title: `${title} — awaiting grading`, body: "Your written answers are being reviewed.", at: a.submittedAt ?? "", link: `/attempts/${a.id}/result` });
       } else {
-        items.push({ id: `res-${a.id}`, type: "result", title: `${title} result available`, body: `You scored ${a.score ?? 0}%${a.passed ? " — passed" : ""}.`, at: a.releasedAt ?? a.submittedAt ?? "", link: `/attempts/${a.id}/result` });
+        items.push({ id: `res-${a.id}`, type: "result", title: `${title} result available`, body: `You scored ${a.score ?? 0}%${a.passed && studentsSeePassFail(u.tenantId) ? " — passed" : ""}.`, at: a.releasedAt ?? a.submittedAt ?? "", link: `/attempts/${a.id}/result` });
       }
     }
     for (const r of db.data!.registrations.filter((x) => x.candidateId === u.id && x.approval === "confirmed" && x.status !== "submitted")) {
@@ -7214,6 +7235,7 @@ app.patch("/api/admin/settings", requirePermission("system.settings"), async (re
   if (typeof b.defaultPassingScore === "number") s.defaultPassingScore = Math.min(100, Math.max(0, Math.round(b.defaultPassingScore)));
   if (typeof b.defaultProctored === "boolean") s.defaultProctored = b.defaultProctored;
   if (typeof b.autoConfirmEnrollment === "boolean") s.autoConfirmEnrollment = b.autoConfirmEnrollment;
+  if (typeof b.showPassFailToStudents === "boolean") s.showPassFailToStudents = b.showPassFailToStudents;
   if (typeof b.type === "string") s.type = b.type;
   if (typeof b.accreditation === "string") s.accreditation = b.accreditation.trim();
   if (typeof b.phone === "string") s.phone = b.phone.trim();

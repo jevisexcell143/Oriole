@@ -15,7 +15,7 @@ import type { ExamListItem } from "@shared/types";
 /** How long an answer counts as fresh enough to hand out again without asking the server. */
 export const EXAMS_FRESH_MS = 5_000;
 
-export interface MySummary { enrolled: number; completed: number; pending: number; awaitingApproval: number; avgScore: number | null; passed: number; streak: number; }
+export interface MySummary { enrolled: number; completed: number; pending: number; awaitingApproval: number; avgScore: number | null; passed: number | null; streak: number; }
 
 interface Entry<T> { userId: string; at: number; value: T }
 interface Flight<T> { userId: string; promise: Promise<T> }

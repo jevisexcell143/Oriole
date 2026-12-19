@@ -15,6 +15,8 @@ import { ContentSkeleton } from "@/components/Skeletons";
 interface Settings {
   id: string;
   defaultPassingScore: number; defaultProctored: boolean; autoConfirmEnrollment: boolean;
+  /** Unset means yes. When false, students see their score but never pass/fail, the pass mark or a certificate. */
+  showPassFailToStudents?: boolean;
   digestFrequency?: "off" | "daily" | "weekly";
   auditRetentionDays?: number;
   scoreBandEdges?: number[];
@@ -245,6 +247,10 @@ export function AdminSettings() {
               <Divider />
               <SubCard>
                 <Row label={t("aset.proctorDefault")} hint={t("aset.proctorDefaultHint")} control={<Toggle on={s.defaultProctored} onChange={(v) => update({ defaultProctored: v })} label={t("aset.proctorDefault")} />} />
+              </SubCard>
+              <Divider />
+              <SubCard>
+                <Row label={t("aset.showPassFail")} hint={t("aset.showPassFailHint")} control={<Toggle on={s.showPassFailToStudents !== false} onChange={(v) => update({ showPassFailToStudents: v })} label={t("aset.showPassFail")} />} />
               </SubCard>
               <Divider />
               <div>

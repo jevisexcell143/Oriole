@@ -318,7 +318,7 @@ function CheckinPage() {
             <ArrowLeft className="h-4 w-4" /> Back to exams
           </Link>
           <h1 className="mt-3 text-2xl font-bold tracking-tight">{t("chk.readyToBegin")}</h1>
-          <p className="mt-1 text-sm text-[var(--muted)]">{data.exam.title} · {data.exam.durationMinutes} min · Pass ≥ {data.exam.passingScore}%</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">{data.exam.title} · {data.exam.durationMinutes} min{data.exam.passingScore != null && <> · Pass ≥ {data.exam.passingScore}%</>}</p>
 
           <div className="mt-6 space-y-3">
             <div className="flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/15 p-4 text-sm text-emerald-500">

@@ -263,7 +263,10 @@ export function Dashboard() {
                 <StatCard icon={Target} tile="sun" value={summary && summary.avgScore !== null ? `${summary.avgScore}%` : "—"} label="Average Score" />
                 <StatCard icon={GraduationCap} tile="kiwi" value={summary ? summary.completed : "—"} label="Completed Exams" />
                 <StatCard icon={Timer} tile="carrot" value={`${spent.value} ${spent.unit}`} label="Time This Week" />
-                <StatCard icon={Award} tile="tomato" value={summary ? summary.passed : "—"} label="Exams Passed" />
+                {/* A school can hide pass/fail from students: the server then sends passed = null, and this shows how many exams they're signed up for instead. */}
+                {summary && summary.passed === null
+                  ? <StatCard icon={BookOpen} tile="tomato" value={summary.enrolled} label="Enrolled Exams" />
+                  : <StatCard icon={Award} tile="tomato" value={summary?.passed ?? "—"} label="Exams Passed" />}
               </div>
 
               <Panel>

@@ -973,6 +973,10 @@ export interface OrgSettings {
   defaultPassingScore: number;   // default for new exams
   defaultProctored: boolean;     // default for new exams
   autoConfirmEnrollment: boolean; // open-exam auto-enrollments are confirmed immediately
+  /** When false, students never see whether they passed or failed (no Pass/Fail badge, pass mark, passed
+   *  count, certificate, or "passed" wording in emails and notifications). They still see their score.
+   *  Unset means yes, show it. Enforced by the server, not just hidden on screen. */
+  showPassFailToStudents?: boolean;
   type?: string;                 // University, College, …
   accreditation?: string;
   phone?: string;

@@ -23,6 +23,13 @@ export function getOrgSettings(tenantId: string): OrgSettings {
   return settings;
 }
 
+/** Whether this school lets its students see pass/fail. Yes unless the school turned it off, and also yes when there is
+ *  no school or no settings row (it never throws, so a missing row can't hide or break a result page). */
+export function studentsSeePassFail(tenantId: string | null | undefined): boolean {
+  if (!tenantId) return true;
+  return db.data?.settings.find((s) => s.id === tenantId)?.showPassFailToStudents !== false;
+}
+
 /** First of a growing library of scoped-query helpers Phase C introduces
  *  batch-by-batch alongside the routes that need them — see GET
  *  /api/admin/exams (server/index.ts), the one route migrated so far. */

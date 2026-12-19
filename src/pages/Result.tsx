@@ -46,6 +46,8 @@ interface ResultResp {
   attempt: Attempt; exam: Exam; review: ReviewItem[]; certificate: Certificate | null; proctorEvents: ProctorEvent[];
   tenantName?: string | null;
   gradingStatus: GradingStatus; held?: boolean; releaseAt?: string | null; letter?: string | null;
+  /** False when the school doesn't let students see whether they passed: then there is no verdict, pass mark or certificate in this response. */
+  showPassFail?: boolean;
   canAppeal?: boolean; regrade?: { status: "open" | "resolved" | "rejected"; reason: string; response: string | null; createdAt: string } | null;
 }
 
@@ -347,8 +349,10 @@ function PendingHero({ t, data, exam, held }: { t: TFn; data: ResultResp; exam: 
 function ResolvedView({ t, data, attemptId }: { t: TFn; data: ResultResp; attemptId: string }) {
   const { user } = useAuth();
   const { attempt, exam, review, proctorEvents } = data;
-  const passed = !!attempt.passed;
-  const accent = passed ? LIME : RED;
+  const showPassFail = data.showPassFail !== false;
+  const passed = showPassFail && !!attempt.passed;
+  // With no verdict to show, nothing is coloured red or green for pass/fail: the brand colour is used throughout.
+  const accent = !showPassFail || passed ? LIME : RED;
 
   const correctCount = review.filter((r) => r.correct === true).length;
   const blankCount = review.filter((r) => !r.yourAnswer || !r.yourAnswer.trim()).length;
@@ -361,7 +365,7 @@ function ResolvedView({ t, data, attemptId }: { t: TFn; data: ResultResp; attemp
 
   return (
     <>
-      <HeroCard t={t} exam={exam} attempt={attempt} accent={accent} passed={passed} studentName={user?.name ?? ""}
+      <HeroCard t={t} exam={exam} attempt={attempt} accent={accent} passed={passed} showPassFail={showPassFail} studentName={user?.name ?? ""}
         durationMin={durationMin} fmtDate={fmtDate} correctCountAll={correctCount} incorrectCount={incorrectCount}
         blankCount={blankCount} earnedPts={earnedPts} totalPts={totalPts} total={review.length} />
 
@@ -372,7 +376,7 @@ function ResolvedView({ t, data, attemptId }: { t: TFn; data: ResultResp; attemp
 
       <AnswerReviewSection t={t} review={review} correctCount={correctCount} passed={passed} accent={accent} />
 
-      {passed && exam.proctored && data.certificate && (
+      {showPassFail && passed && exam.proctored && data.certificate && (
         <div className="mx-6 mt-4">
           <Link to="/certificates" className="inline-flex items-center gap-2 transition hover:opacity-80"
             style={{ background: LIME, color: INK, fontSize: 12, fontWeight: 600, padding: "9px 15px", borderRadius: 4, fontFamily: FLUENT_FONT }}>
@@ -387,8 +391,8 @@ function ResolvedView({ t, data, attemptId }: { t: TFn; data: ResultResp; attemp
 // Flat Fluent "summary card" — a thin colored left accent bar carries the
 // pass/fail signal (no gradient glow), a slim ring, and a plain key/value
 // facts list, matching the Microsoft Forms quiz-result convention.
-function HeroCard({ t, exam, attempt, accent, passed, studentName, durationMin, fmtDate, correctCountAll, incorrectCount, blankCount, earnedPts, totalPts, total }: {
-  t: TFn; exam: Exam; attempt: Attempt; accent: string; passed: boolean; studentName: string; durationMin: number;
+function HeroCard({ t, exam, attempt, accent, passed, showPassFail, studentName, durationMin, fmtDate, correctCountAll, incorrectCount, blankCount, earnedPts, totalPts, total }: {
+  t: TFn; exam: Exam; attempt: Attempt; accent: string; passed: boolean; showPassFail: boolean; studentName: string; durationMin: number;
   fmtDate: (iso: string | null) => string; correctCountAll: number; incorrectCount: number; blankCount: number; earnedPts: number; totalPts: number; total: number;
 }) {
   const score = attempt.score ?? 0;
@@ -409,9 +413,11 @@ function HeroCard({ t, exam, attempt, accent, passed, studentName, durationMin, 
           <p style={{ fontSize: 11, letterSpacing: "0.04em", color: DIM }}>{t("result.examResultLabel")}</p>
           <p className="mt-0.5" style={{ fontSize: 14, fontWeight: 600, color: "var(--fg)" }}>{exam.title}</p>
         </div>
-        <span style={{ padding: "3px 11px", borderRadius: 3, background: `color-mix(in oklch, ${accent} 12%, transparent)`, color: accent, fontSize: 11.5, fontWeight: 600 }}>
-          {passed ? t("common.pass") : t("common.fail")}
-        </span>
+        {showPassFail && (
+          <span style={{ padding: "3px 11px", borderRadius: 3, background: `color-mix(in oklch, ${accent} 12%, transparent)`, color: accent, fontSize: 11.5, fontWeight: 600 }}>
+            {passed ? t("common.pass") : t("common.fail")}
+          </span>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-6" style={{ padding: "24px 22px" }}>
@@ -428,21 +434,29 @@ function HeroCard({ t, exam, attempt, accent, passed, studentName, durationMin, 
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center gap-1.5">
-              {passed ? <CheckCircle2 className="h-4 w-4" style={{ color: LIME_TEXT }} /> : <XCircle className="h-4 w-4" style={{ color: RED }} />}
-              <span style={{ fontSize: 15, fontWeight: 600, color: "var(--fg)" }}>{passed ? t("result.passed") : t("result.failed")}</span>
+          {showPassFail ? (
+            <div>
+              <div className="flex items-center gap-1.5">
+                {passed ? <CheckCircle2 className="h-4 w-4" style={{ color: LIME_TEXT }} /> : <XCircle className="h-4 w-4" style={{ color: RED }} />}
+                <span style={{ fontSize: 15, fontWeight: 600, color: "var(--fg)" }}>{passed ? t("result.passed") : t("result.failed")}</span>
+              </div>
+              <p className="mt-1" style={{ fontSize: 12.5, color: DIM }}>
+                {studentName && <>{studentName} · </>}{correctCountAll}/{total} {t("result.correctLabel").toLowerCase()} · {t("result.passMarkLabel")} {exam.passingScore}%
+              </p>
             </div>
-            <p className="mt-1" style={{ fontSize: 12.5, color: DIM }}>
-              {studentName && <>{studentName} · </>}{correctCountAll}/{total} {t("result.correctLabel").toLowerCase()} · {t("result.passMarkLabel")} {exam.passingScore}%
-            </p>
-          </div>
+          ) : (
+            // The school doesn't show pass/fail: just the facts, no verdict and no pass mark.
+            <div>
+              <span style={{ fontSize: 15, fontWeight: 600, color: "var(--fg)" }}>{correctCountAll}/{total} {t("result.correctLabel").toLowerCase()}</span>
+              {studentName && <p className="mt-1" style={{ fontSize: 12.5, color: DIM }}>{studentName}</p>}
+            </div>
+          )}
         </div>
 
         <div className="flex shrink-0 flex-col" style={{ gap: 7 }}>
           <FactRow label={t("result.submittedLabel")} value={fmtDate(attempt.submittedAt)} />
           <FactRow label={t("result.durationLabel")} value={`${durationMin} min`} />
-          <FactRow label={t("result.passMarkLabel")} value={`${exam.passingScore}%`} />
+          {showPassFail && <FactRow label={t("result.passMarkLabel")} value={`${exam.passingScore}%`} />}
         </div>
       </div>
 
